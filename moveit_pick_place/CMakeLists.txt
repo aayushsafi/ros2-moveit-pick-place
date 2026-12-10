@@ -8,11 +8,20 @@ add_compile_options(-Wall -Wextra)
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(shape_msgs REQUIRED)
 find_package(moveit_msgs REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
 
-add_executable(move_arm_demo src/move_arm_demo.cpp)
-ament_target_dependencies(move_arm_demo rclcpp geometry_msgs moveit_msgs moveit_ros_planning_interface)
+set(DEPS rclcpp geometry_msgs shape_msgs moveit_msgs moveit_ros_planning_interface)
 
-install(TARGETS move_arm_demo DESTINATION lib/${PROJECT_NAME})
+# Phase 3: named, joint, pose and Cartesian goals
+add_executable(move_arm_demo src/move_arm_demo.cpp)
+ament_target_dependencies(move_arm_demo ${DEPS})
+
+# Phase 4: planning scene (table, box, wall) and planning around obstacles
+add_executable(scene_demo src/scene_demo.cpp)
+target_include_directories(scene_demo PRIVATE include)
+ament_target_dependencies(scene_demo ${DEPS})
+
+install(TARGETS move_arm_demo scene_demo DESTINATION lib/${PROJECT_NAME})
 ament_package()

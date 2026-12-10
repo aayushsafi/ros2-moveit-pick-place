@@ -5,7 +5,7 @@ planning collision-free motions with **MoveIt 2** on **ROS 2 Jazzy**. All logic 
 
 ## Status
 - [x] Phase 3: first MoveIt node: named pose, joint goal, pose goal (IK), Cartesian path
-- [ ] Phase 4: planning scene: table, object and obstacles from code
+- [x] Phase 4: planning scene: table, object and wall from code, planning around the wall
 - [ ] Phase 5: pick and place sequence
 - [ ] Phase 6: tests, CI, Docker, demo GIF
 
@@ -14,5 +14,6 @@ planning collision-free motions with **MoveIt 2** on **ROS 2 Jazzy**. All logic 
 # terminal 1: Panda simulation with MoveIt and RViz
 ros2 launch moveit_resources_panda_moveit_config demo.launch.py
 # terminal 2
-ros2 run moveit_pick_place move_arm_demo
+ros2 run moveit_pick_place move_arm_demo   # Phase 3
+ros2 run moveit_pick_place scene_demo      # Phase 4
 ```
