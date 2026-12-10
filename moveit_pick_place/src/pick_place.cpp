@@ -1,9 +1,9 @@
 // Phase 5: pick and place.
-// The Panda picks up the red box on the right side of the table, carries it over the wall
-// and puts it down on the left side. All motions are planned collision-free by MoveIt.
-// Run it while the Panda demo is running:
-//   ros2 launch moveit_resources_panda_moveit_config demo.launch.py
-//   ros2 run moveit_pick_place pick_place
+// The Panda picks up the red box on one side of the table, carries it over the wall and puts it
+// down on the other side. All motions are planned collision-free by MoveIt.
+// Positions and sizes are ROS parameters (config/pick_place.yaml), so they can be changed
+// without recompiling. Start everything with:
+//   ros2 launch moveit_pick_place pick_place.launch.py
 #include <chrono>
 #include <memory>
 #include <string>
@@ -30,21 +30,51 @@ using moveit_pick_place::pose_pointing_down;
 
 namespace {
 
-// ---- Scene layout (metres, planning frame "world", robot base at 0,0,0) ----
-constexpr double kTableX = 0.55;      // table centre
-constexpr double kTableTop = 0.20;    // height of the table surface
-constexpr double kBoxSize = 0.04;     // box is 4 x 4 cm ...
-constexpr double kBoxHeight = 0.10;   // ... and 10 cm high
-constexpr double kGap = 0.005;        // box stands 5 mm above the table so it never "touches"
-constexpr double kPickY = -0.20;      // box starts on the right
-constexpr double kPlaceY = 0.20;      // and is put down on the left, behind the wall
+// All values in metres, in the planning frame "world" (robot base at 0, 0, 0).
+struct Config {
+    double table_x;            // table centre (x)
+    double table_top;          // height of the table surface
+    double box_size;           // box footprint (square)
+    double box_height;
+    double gap;                // box stands this far above the table, so it never "touches" it
+    double wall_height;
+    double pick_y;             // where the box starts
+    double place_y;            // where it is put down
+    double grasp_z;            // height of panda_link8 when grasping
+    double approach_distance;  // straight move down/up before and after grasping
+    double grip_width;         // finger position when closed (each finger, from the centre)
+    double velocity_scaling;   // 0..1 of the maximum joint speed
+    int planning_attempts;     // retries for a failed plan
+};
 
-// ---- Grasp geometry (pose of panda_link8, the flange above the hand) ----
-// The fingertips are about 0.11 m below panda_link8. With the flange at kGraspZ the fingers
-// hold the upper part of the box; kApproach is how far the hand moves straight down to grasp.
-constexpr double kGraspZ = 0.385;
-constexpr double kApproach = 0.10;
-constexpr double kGripWidth = 0.02;   // each finger 2 cm from the centre = 4 cm box
+double get_double(rclcpp::Node& node, const std::string& name, double default_value) {
+    if (!node.has_parameter(name)) node.declare_parameter(name, default_value);
+    return node.get_parameter(name).as_double();
+}
+
+int get_int(rclcpp::Node& node, const std::string& name, int default_value) {
+    if (!node.has_parameter(name)) node.declare_parameter(name, default_value);
+    return static_cast<int>(node.get_parameter(name).as_int());
+}
+
+// Defaults here are the same as in config/pick_place.yaml
+Config load_config(rclcpp::Node& node) {
+    Config c;
+    c.table_x = get_double(node, "table_x", 0.55);
+    c.table_top = get_double(node, "table_top", 0.20);
+    c.box_size = get_double(node, "box_size", 0.04);
+    c.box_height = get_double(node, "box_height", 0.10);
+    c.gap = get_double(node, "gap", 0.005);
+    c.wall_height = get_double(node, "wall_height", 0.25);
+    c.pick_y = get_double(node, "pick_y", -0.20);
+    c.place_y = get_double(node, "place_y", 0.20);
+    c.grasp_z = get_double(node, "grasp_z", 0.385);
+    c.approach_distance = get_double(node, "approach_distance", 0.10);
+    c.grip_width = get_double(node, "grip_width", 0.02);
+    c.velocity_scaling = get_double(node, "velocity_scaling", 0.5);
+    c.planning_attempts = get_int(node, "planning_attempts", 3);
+    return c;
+}
 
 const std::vector<std::string> kTouchLinks = {"panda_hand", "panda_leftfinger", "panda_rightfinger"};
 
@@ -52,90 +82,99 @@ void pause(double seconds) {
     std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
 }
 
-bool build_scene(MoveGroupInterface& arm, PlanningSceneInterface& scene, const rclcpp::Logger& log) {
-    const std::string frame = arm.getPlanningFrame();
-    const double box_z = kTableTop + kGap + kBoxHeight / 2.0;
-    const std::vector<moveit_msgs::msg::CollisionObject> objects = {
-        make_box("table", frame, 0.40, 0.80, kTableTop, kTableX, 0.0, kTableTop / 2.0),
-        make_box("box", frame, kBoxSize, kBoxSize, kBoxHeight, kTableX, kPickY, box_z),
-        make_box("wall", frame, 0.30, 0.02, 0.25, kTableX + 0.05, 0.0, kTableTop + 0.125),
-    };
-    const std::vector<moveit_msgs::msg::ObjectColor> colors = {
-        make_color("table", 0.55f, 0.35f, 0.20f),
-        make_color("box", 0.90f, 0.10f, 0.10f),
-        make_color("wall", 0.60f, 0.60f, 0.60f),
-    };
-    if (!scene.applyCollisionObjects(objects, colors)) {
-        RCLCPP_ERROR(log, "[scene] could not add the objects");
-        return false;
+class PickPlace {
+public:
+    PickPlace(MoveGroupInterface& arm, MoveGroupInterface& hand, PlanningSceneInterface& scene,
+              const Config& cfg, const rclcpp::Logger& log)
+        : arm_(arm), hand_(hand), scene_(scene), cfg_(cfg), log_(log) {}
+
+    bool run() {
+        // Clean up after an earlier run: release the box if still held, remove old objects
+        arm_.detachObject("box");
+        scene_.removeCollisionObjects({"table", "box", "wall"});
+        pause(1.0);
+
+        arm_.setNamedTarget("ready");
+        if (!move(arm_, "start: ready")) return false;
+        if (!build_scene()) return false;
+        pause(1.0);
+
+        if (!pick()) return false;
+        RCLCPP_INFO(log_, ">>> box picked up");
+        if (!place()) return false;
+        RCLCPP_INFO(log_, ">>> box placed at y = %.2f m", cfg_.place_y);
+
+        arm_.setNamedTarget("ready");
+        return move(arm_, "end: back to ready");
     }
-    RCLCPP_INFO(log, "[scene] table, box and wall added");
-    return true;
-}
 
-bool set_gripper(MoveGroupInterface& hand, const rclcpp::Logger& log, double finger_pos, const std::string& step) {
-    hand.setJointValueTarget("panda_finger_joint1", finger_pos);
-    return plan_and_execute(hand, log, step);
-}
+private:
+    bool move(MoveGroupInterface& group, const std::string& step) {
+        return plan_and_execute(group, log_, step, cfg_.planning_attempts);
+    }
 
-bool pick(MoveGroupInterface& arm, MoveGroupInterface& hand, const rclcpp::Logger& log) {
-    // Open the gripper and go to the pre-grasp pose above the box
-    hand.setNamedTarget("open");
-    if (!plan_and_execute(hand, log, "pick 1/5 open gripper")) return false;
-    arm.setPoseTarget(pose_pointing_down(kTableX, kPickY, kGraspZ + kApproach));
-    if (!plan_and_execute(arm, log, "pick 2/5 above the box")) return false;
+    bool build_scene() {
+        const std::string frame = arm_.getPlanningFrame();
+        const double box_z = cfg_.table_top + cfg_.gap + cfg_.box_height / 2.0;
+        const std::vector<moveit_msgs::msg::CollisionObject> objects = {
+            make_box("table", frame, 0.40, 0.80, cfg_.table_top, cfg_.table_x, 0.0, cfg_.table_top / 2.0),
+            make_box("box", frame, cfg_.box_size, cfg_.box_size, cfg_.box_height, cfg_.table_x, cfg_.pick_y, box_z),
+            make_box("wall", frame, 0.30, 0.02, cfg_.wall_height, cfg_.table_x + 0.05, 0.0,
+                     cfg_.table_top + cfg_.wall_height / 2.0),
+        };
+        const std::vector<moveit_msgs::msg::ObjectColor> colors = {
+            make_color("table", 0.55f, 0.35f, 0.20f),
+            make_color("box", 0.90f, 0.10f, 0.10f),
+            make_color("wall", 0.60f, 0.60f, 0.60f),
+        };
+        if (!scene_.applyCollisionObjects(objects, colors)) {
+            RCLCPP_ERROR(log_, "[scene] could not add the objects");
+            return false;
+        }
+        RCLCPP_INFO(log_, "[scene] table, box (y = %.2f) and wall (%.2f m high) added", cfg_.pick_y,
+                    cfg_.wall_height);
+        return true;
+    }
 
-    // Straight down around the box
-    if (!cartesian_move_z(arm, log, -kApproach, "pick 3/5 approach")) return false;
+    bool set_fingers(double position, const std::string& step) {
+        hand_.setJointValueTarget("panda_finger_joint1", position);
+        return move(hand_, step);
+    }
 
-    // Attach the box to the hand first, so MoveIt allows the fingers to touch it, then close.
-    // (There is no physics here: attaching is what makes the box move with the hand.)
-    arm.attachObject("box", "panda_hand", kTouchLinks);
-    pause(1.0);
-    if (!set_gripper(hand, log, kGripWidth, "pick 4/5 close gripper")) return false;
+    bool pick() {
+        hand_.setNamedTarget("open");
+        if (!move(hand_, "pick 1/5 open gripper")) return false;
+        arm_.setPoseTarget(pose_pointing_down(cfg_.table_x, cfg_.pick_y, cfg_.grasp_z + cfg_.approach_distance));
+        if (!move(arm_, "pick 2/5 above the box")) return false;
+        if (!cartesian_move_z(arm_, log_, -cfg_.approach_distance, "pick 3/5 approach")) return false;
 
-    // Straight up with the box
-    return cartesian_move_z(arm, log, +kApproach, "pick 5/5 lift");
-}
+        // Attach first, so MoveIt allows the fingers to touch the box, then close.
+        // (No physics here: attaching is what makes the box move with the hand.)
+        arm_.attachObject("box", "panda_hand", kTouchLinks);
+        pause(1.0);
+        if (!set_fingers(cfg_.grip_width, "pick 4/5 close gripper")) return false;
+        return cartesian_move_z(arm_, log_, +cfg_.approach_distance, "pick 5/5 lift");
+    }
 
-bool place(MoveGroupInterface& arm, MoveGroupInterface& hand, const rclcpp::Logger& log) {
-    // Carry the box to above the place spot. The wall is in the way, MoveIt plans over it.
-    arm.setPoseTarget(pose_pointing_down(kTableX, kPlaceY, kGraspZ + kApproach));
-    if (!plan_and_execute(arm, log, "place 1/4 carry over the wall")) return false;
+    bool place() {
+        arm_.setPoseTarget(pose_pointing_down(cfg_.table_x, cfg_.place_y, cfg_.grasp_z + cfg_.approach_distance));
+        if (!move(arm_, "place 1/4 carry over the wall")) return false;
+        if (!cartesian_move_z(arm_, log_, -cfg_.approach_distance, "place 2/4 lower")) return false;
 
-    // Straight down until the box is just above the table
-    if (!cartesian_move_z(arm, log, -kApproach, "place 2/4 lower")) return false;
+        // Open first (fingers leave the box), then detach: the box stays on the table
+        hand_.setNamedTarget("open");
+        if (!move(hand_, "place 3/4 open gripper")) return false;
+        arm_.detachObject("box");
+        pause(1.0);
+        return cartesian_move_z(arm_, log_, +cfg_.approach_distance, "place 4/4 retreat");
+    }
 
-    // Open first (fingers leave the box), then detach: the box stays on the table
-    hand.setNamedTarget("open");
-    if (!plan_and_execute(hand, log, "place 3/4 open gripper")) return false;
-    arm.detachObject("box");
-    pause(1.0);
-
-    // Straight up, away from the box
-    return cartesian_move_z(arm, log, +kApproach, "place 4/4 retreat");
-}
-
-bool run(MoveGroupInterface& arm, MoveGroupInterface& hand, PlanningSceneInterface& scene,
-         const rclcpp::Logger& log) {
-    // Clean up after an earlier run: release the box if still held, remove old objects
-    arm.detachObject("box");
-    scene.removeCollisionObjects({"table", "box", "wall"});
-    pause(1.0);
-
-    arm.setNamedTarget("ready");
-    if (!plan_and_execute(arm, log, "start: ready")) return false;
-    if (!build_scene(arm, scene, log)) return false;
-    pause(1.0);
-
-    if (!pick(arm, hand, log)) return false;
-    RCLCPP_INFO(log, ">>> box picked up");
-    if (!place(arm, hand, log)) return false;
-    RCLCPP_INFO(log, ">>> box placed on the other side of the wall");
-
-    arm.setNamedTarget("ready");
-    return plan_and_execute(arm, log, "end: back to ready");
-}
+    MoveGroupInterface& arm_;
+    MoveGroupInterface& hand_;
+    PlanningSceneInterface& scene_;
+    Config cfg_;
+    rclcpp::Logger log_;
+};
 
 }  // namespace
 
@@ -144,19 +183,24 @@ int main(int argc, char** argv) {
     auto node = std::make_shared<rclcpp::Node>(
         "pick_place", rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true));
     const auto log = node->get_logger();
+    const Config cfg = load_config(*node);
+    RCLCPP_INFO(log, "Config: pick_y %.2f, place_y %.2f, grasp_z %.3f, approach %.2f, speed %.0f %%, %d attempts",
+                cfg.pick_y, cfg.place_y, cfg.grasp_z, cfg.approach_distance, cfg.velocity_scaling * 100.0,
+                cfg.planning_attempts);
 
     rclcpp::executors::SingleThreadedExecutor executor;
     executor.add_node(node);
     std::thread spinner([&executor] { executor.spin(); });
 
     MoveGroupInterface arm(node, "panda_arm");
-    arm.setMaxVelocityScalingFactor(0.5);
-    arm.setMaxAccelerationScalingFactor(0.5);
+    arm.setMaxVelocityScalingFactor(cfg.velocity_scaling);
+    arm.setMaxAccelerationScalingFactor(cfg.velocity_scaling);
     arm.setPlanningTime(5.0);
     MoveGroupInterface hand(node, "hand");
     PlanningSceneInterface scene;
 
-    const bool ok = run(arm, hand, scene, log);
+    PickPlace task(arm, hand, scene, cfg, log);
+    const bool ok = task.run();
     RCLCPP_INFO(log, ok ? "Pick and place finished successfully" : "Pick and place stopped with an error");
 
     rclcpp::shutdown();

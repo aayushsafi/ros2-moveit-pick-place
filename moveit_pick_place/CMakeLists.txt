@@ -29,4 +29,5 @@ target_include_directories(pick_place PRIVATE include)
 ament_target_dependencies(pick_place ${DEPS})
 
 install(TARGETS move_arm_demo scene_demo pick_place DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 ament_package()

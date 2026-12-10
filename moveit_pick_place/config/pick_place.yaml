@@ -1,0 +1,22 @@
+# Parameters for the pick_place node. Metres, planning frame "world" (robot base at 0, 0, 0).
+# Write decimal numbers with a dot (0.0, not 0), otherwise ROS reads them as integers.
+pick_place:
+  ros__parameters:
+    # Scene
+    table_x: 0.55            # table centre; the table is 0.4 m deep and 0.8 m wide
+    table_top: 0.20          # height of the table surface
+    box_size: 0.04           # the red box is 4 x 4 cm ...
+    box_height: 0.10         # ... and 10 cm high
+    gap: 0.005               # box stands 5 mm above the table so the carried box never touches it
+    wall_height: 0.25        # grey wall between pick and place side
+
+    # Task
+    pick_y: -0.20            # box starts here (right side, seen from the robot)
+    place_y: 0.20            # and is put down here (left side, behind the wall)
+    grasp_z: 0.385           # height of panda_link8 when the fingers hold the box
+    approach_distance: 0.10  # straight move down before grasping and up after it
+    grip_width: 0.02         # each finger 2 cm from the centre = 4 cm box
+
+    # Motion
+    velocity_scaling: 0.5    # fraction of the maximum joint speed (0.0 to 1.0)
+    planning_attempts: 3     # how often a failed plan is retried (integer)

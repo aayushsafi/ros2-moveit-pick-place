@@ -7,14 +7,17 @@ planning collision-free motions with **MoveIt 2** on **ROS 2 Jazzy**. All logic 
 - [x] Phase 3: first MoveIt node: named pose, joint goal, pose goal (IK), Cartesian path
 - [x] Phase 4: planning scene: table, object and wall from code, planning around the wall
 - [x] Phase 5: pick and place: grasp the box, carry it over the wall, put it down
+- [x] Phase 5b: positions in a YAML file, launch file, retry on failed plans
 - [ ] Phase 6: tests, CI, Docker, demo GIF
 
 ## Run
 ```bash
-# terminal 1: Panda simulation with MoveIt and RViz
-ros2 launch moveit_resources_panda_moveit_config demo.launch.py
-# terminal 2
-ros2 run moveit_pick_place move_arm_demo   # Phase 3
-ros2 run moveit_pick_place scene_demo      # Phase 4
-ros2 run moveit_pick_place pick_place      # Phase 5
+# everything in one command: simulation (MoveIt + RViz) and the pick-and-place task
+ros2 launch moveit_pick_place pick_place.launch.py
+
+# simulation already running in another terminal
+ros2 launch moveit_pick_place pick_place.launch.py start_demo:=false
 ```
+Positions and sizes are in `moveit_pick_place/config/pick_place.yaml` (no recompiling needed).
+
+Earlier steps: `ros2 run moveit_pick_place move_arm_demo` (Phase 3), `ros2 run moveit_pick_place scene_demo` (Phase 4).

@@ -17,16 +17,25 @@ namespace moveit_pick_place {
 
 using moveit::planning_interface::MoveGroupInterface;
 
-// Plan to the target that is currently set on the arm, then execute the plan.
-inline bool plan_and_execute(MoveGroupInterface& arm, const rclcpp::Logger& log, const std::string& step) {
+// Plan to the target that is currently set on the group, then execute the plan.
+// Sampling-based planners are random, so a failed plan is retried up to `attempts` times.
+inline bool plan_and_execute(MoveGroupInterface& group, const rclcpp::Logger& log, const std::string& step,
+                             int attempts = 1) {
     MoveGroupInterface::Plan plan;
-    if (!static_cast<bool>(arm.plan(plan))) {
+    bool planned = false;
+    for (int i = 1; i <= attempts && !planned; ++i) {
+        planned = static_cast<bool>(group.plan(plan));
+        if (!planned && i < attempts) {
+            RCLCPP_WARN(log, "[%s] planning attempt %d of %d failed, trying again", step.c_str(), i, attempts);
+        }
+    }
+    if (!planned) {
         RCLCPP_ERROR(log, "[%s] planning failed", step.c_str());
         return false;
     }
     RCLCPP_INFO(log, "[%s] plan found (%zu points), executing ...", step.c_str(),
                 plan.trajectory.joint_trajectory.points.size());
-    if (!static_cast<bool>(arm.execute(plan))) {
+    if (!static_cast<bool>(group.execute(plan))) {
         RCLCPP_ERROR(log, "[%s] execution failed", step.c_str());
         return false;
     }
