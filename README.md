@@ -1,0 +1,18 @@
+# Pick and Place with MoveIt 2 (C++)
+
+Work in progress: a simulated Franka Panda arm that picks up an object and places it elsewhere,
+planning collision-free motions with **MoveIt 2** on **ROS 2 Jazzy**. All logic is written in C++.
+
+## Status
+- [x] Phase 3: first MoveIt node: named pose, joint goal, pose goal (IK), Cartesian path
+- [ ] Phase 4: planning scene: table, object and obstacles from code
+- [ ] Phase 5: pick and place sequence
+- [ ] Phase 6: tests, CI, Docker, demo GIF
+
+## Run
+```bash
+# terminal 1: Panda simulation with MoveIt and RViz
+ros2 launch moveit_resources_panda_moveit_config demo.launch.py
+# terminal 2
+ros2 run moveit_pick_place move_arm_demo
+```

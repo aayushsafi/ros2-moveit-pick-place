@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>moveit_pick_place</name>
+  <version>0.1.0</version>
+  <description>Pick and place with a Panda arm using MoveIt 2, written in C++.</description>
+  <maintainer email="safiaayush1111@gmail.com">Aayush Safi</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>geometry_msgs</depend>
+  <depend>moveit_msgs</depend>
+  <depend>moveit_ros_planning_interface</depend>
+  <exec_depend>moveit_resources_panda_moveit_config</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
