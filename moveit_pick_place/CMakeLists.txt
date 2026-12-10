@@ -23,5 +23,10 @@ add_executable(scene_demo src/scene_demo.cpp)
 target_include_directories(scene_demo PRIVATE include)
 ament_target_dependencies(scene_demo ${DEPS})
 
-install(TARGETS move_arm_demo scene_demo DESTINATION lib/${PROJECT_NAME})
+# Phase 5: pick and place
+add_executable(pick_place src/pick_place.cpp)
+target_include_directories(pick_place PRIVATE include)
+ament_target_dependencies(pick_place ${DEPS})
+
+install(TARGETS move_arm_demo scene_demo pick_place DESTINATION lib/${PROJECT_NAME})
 ament_package()
