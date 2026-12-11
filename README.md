@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/aayushsafi/ros2-moveit-pick-place/actions/workflows/ci.yml/badge.svg)](https://github.com/aayushsafi/ros2-moveit-pick-place/actions/workflows/ci.yml)
 
+![Pick and place demo](docs/pick_place.gif)
+
 Work in progress: a simulated Franka Panda arm that picks up an object and places it elsewhere,
 planning collision-free motions with **MoveIt 2** on **ROS 2 Jazzy**. All logic is written in C++.
 
