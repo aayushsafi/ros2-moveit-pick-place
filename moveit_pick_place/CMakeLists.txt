@@ -30,4 +30,12 @@ ament_target_dependencies(pick_place ${DEPS})
 
 install(TARGETS move_arm_demo scene_demo pick_place DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
+# Unit tests for the pure task logic (colcon test)
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_task_geometry test/test_task_geometry.cpp)
+  target_include_directories(test_task_geometry PRIVATE include)
+  ament_target_dependencies(test_task_geometry geometry_msgs)
+endif()
+
 ament_package()

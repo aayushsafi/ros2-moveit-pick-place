@@ -21,31 +21,18 @@
 #include "moveit_pick_place/scene_helpers.hpp"
 
 using moveit::planning_interface::PlanningSceneInterface;
+using moveit_pick_place::box_center_z;
 using moveit_pick_place::cartesian_move_z;
+using moveit_pick_place::compute_task_poses;
+using moveit_pick_place::Config;
 using moveit_pick_place::make_box;
 using moveit_pick_place::make_color;
 using moveit_pick_place::MoveGroupInterface;
 using moveit_pick_place::plan_and_execute;
-using moveit_pick_place::pose_pointing_down;
+using moveit_pick_place::TaskPoses;
+using moveit_pick_place::validate_config;
 
 namespace {
-
-// All values in metres, in the planning frame "world" (robot base at 0, 0, 0).
-struct Config {
-    double table_x;            // table centre (x)
-    double table_top;          // height of the table surface
-    double box_size;           // box footprint (square)
-    double box_height;
-    double gap;                // box stands this far above the table, so it never "touches" it
-    double wall_height;
-    double pick_y;             // where the box starts
-    double place_y;            // where it is put down
-    double grasp_z;            // height of panda_link8 when grasping
-    double approach_distance;  // straight move down/up before and after grasping
-    double grip_width;         // finger position when closed (each finger, from the centre)
-    double velocity_scaling;   // 0..1 of the maximum joint speed
-    int planning_attempts;     // retries for a failed plan
-};
 
 double get_double(rclcpp::Node& node, const std::string& name, double default_value) {
     if (!node.has_parameter(name)) node.declare_parameter(name, default_value);
@@ -57,22 +44,23 @@ int get_int(rclcpp::Node& node, const std::string& name, int default_value) {
     return static_cast<int>(node.get_parameter(name).as_int());
 }
 
-// Defaults here are the same as in config/pick_place.yaml
+// Read the parameters; the defaults come from the Config struct (task_geometry.hpp)
 Config load_config(rclcpp::Node& node) {
+    const Config d;
     Config c;
-    c.table_x = get_double(node, "table_x", 0.55);
-    c.table_top = get_double(node, "table_top", 0.20);
-    c.box_size = get_double(node, "box_size", 0.04);
-    c.box_height = get_double(node, "box_height", 0.10);
-    c.gap = get_double(node, "gap", 0.005);
-    c.wall_height = get_double(node, "wall_height", 0.25);
-    c.pick_y = get_double(node, "pick_y", -0.20);
-    c.place_y = get_double(node, "place_y", 0.20);
-    c.grasp_z = get_double(node, "grasp_z", 0.385);
-    c.approach_distance = get_double(node, "approach_distance", 0.10);
-    c.grip_width = get_double(node, "grip_width", 0.02);
-    c.velocity_scaling = get_double(node, "velocity_scaling", 0.5);
-    c.planning_attempts = get_int(node, "planning_attempts", 3);
+    c.table_x = get_double(node, "table_x", d.table_x);
+    c.table_top = get_double(node, "table_top", d.table_top);
+    c.box_size = get_double(node, "box_size", d.box_size);
+    c.box_height = get_double(node, "box_height", d.box_height);
+    c.gap = get_double(node, "gap", d.gap);
+    c.wall_height = get_double(node, "wall_height", d.wall_height);
+    c.pick_y = get_double(node, "pick_y", d.pick_y);
+    c.place_y = get_double(node, "place_y", d.place_y);
+    c.grasp_z = get_double(node, "grasp_z", d.grasp_z);
+    c.approach_distance = get_double(node, "approach_distance", d.approach_distance);
+    c.grip_width = get_double(node, "grip_width", d.grip_width);
+    c.velocity_scaling = get_double(node, "velocity_scaling", d.velocity_scaling);
+    c.planning_attempts = get_int(node, "planning_attempts", d.planning_attempts);
     return c;
 }
 
@@ -86,7 +74,7 @@ class PickPlace {
 public:
     PickPlace(MoveGroupInterface& arm, MoveGroupInterface& hand, PlanningSceneInterface& scene,
               const Config& cfg, const rclcpp::Logger& log)
-        : arm_(arm), hand_(hand), scene_(scene), cfg_(cfg), log_(log) {}
+        : arm_(arm), hand_(hand), scene_(scene), cfg_(cfg), poses_(compute_task_poses(cfg)), log_(log) {}
 
     bool run() {
         // Clean up after an earlier run: release the box if still held, remove old objects
@@ -115,7 +103,7 @@ private:
 
     bool build_scene() {
         const std::string frame = arm_.getPlanningFrame();
-        const double box_z = cfg_.table_top + cfg_.gap + cfg_.box_height / 2.0;
+        const double box_z = box_center_z(cfg_);
         const std::vector<moveit_msgs::msg::CollisionObject> objects = {
             make_box("table", frame, 0.40, 0.80, cfg_.table_top, cfg_.table_x, 0.0, cfg_.table_top / 2.0),
             make_box("box", frame, cfg_.box_size, cfg_.box_size, cfg_.box_height, cfg_.table_x, cfg_.pick_y, box_z),
@@ -144,7 +132,7 @@ private:
     bool pick() {
         hand_.setNamedTarget("open");
         if (!move(hand_, "pick 1/5 open gripper")) return false;
-        arm_.setPoseTarget(pose_pointing_down(cfg_.table_x, cfg_.pick_y, cfg_.grasp_z + cfg_.approach_distance));
+        arm_.setPoseTarget(poses_.pre_grasp);
         if (!move(arm_, "pick 2/5 above the box")) return false;
         if (!cartesian_move_z(arm_, log_, -cfg_.approach_distance, "pick 3/5 approach")) return false;
 
@@ -157,7 +145,7 @@ private:
     }
 
     bool place() {
-        arm_.setPoseTarget(pose_pointing_down(cfg_.table_x, cfg_.place_y, cfg_.grasp_z + cfg_.approach_distance));
+        arm_.setPoseTarget(poses_.pre_place);
         if (!move(arm_, "place 1/4 carry over the wall")) return false;
         if (!cartesian_move_z(arm_, log_, -cfg_.approach_distance, "place 2/4 lower")) return false;
 
@@ -173,6 +161,7 @@ private:
     MoveGroupInterface& hand_;
     PlanningSceneInterface& scene_;
     Config cfg_;
+    TaskPoses poses_;
     rclcpp::Logger log_;
 };
 
@@ -187,6 +176,14 @@ int main(int argc, char** argv) {
     RCLCPP_INFO(log, "Config: pick_y %.2f, place_y %.2f, grasp_z %.3f, approach %.2f, speed %.0f %%, %d attempts",
                 cfg.pick_y, cfg.place_y, cfg.grasp_z, cfg.approach_distance, cfg.velocity_scaling * 100.0,
                 cfg.planning_attempts);
+
+    // Stop early with a clear message if the parameters make no physical sense
+    const auto problems = validate_config(cfg);
+    if (!problems.empty()) {
+        for (const auto& p : problems) RCLCPP_ERROR(log, "Invalid parameters: %s", p.c_str());
+        rclcpp::shutdown();
+        return 1;
+    }
 
     rclcpp::executors::SingleThreadedExecutor executor;
     executor.add_node(node);

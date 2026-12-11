@@ -7,6 +7,8 @@
 #include <geometry_msgs/msg/pose.hpp>
 #include <moveit_msgs/msg/robot_trajectory.hpp>
 #include <rclcpp/rclcpp.hpp>
+
+#include "moveit_pick_place/task_geometry.hpp"
 #if __has_include(<moveit/move_group_interface/move_group_interface.hpp>)
 #include <moveit/move_group_interface/move_group_interface.hpp>
 #else
@@ -63,19 +65,6 @@ inline bool cartesian_move_z(MoveGroupInterface& arm, const rclcpp::Logger& log,
     }
     RCLCPP_INFO(log, "[%s] done", step.c_str());
     return true;
-}
-
-// Pose of the hand (panda_link8) at x, y, z with the gripper pointing straight down.
-inline geometry_msgs::msg::Pose pose_pointing_down(double x, double y, double z) {
-    geometry_msgs::msg::Pose p;
-    p.position.x = x;
-    p.position.y = y;
-    p.position.z = z;
-    p.orientation.x = 0.9239;
-    p.orientation.y = -0.3827;
-    p.orientation.z = 0.0;
-    p.orientation.w = 0.0;
-    return p;
 }
 
 }  // namespace moveit_pick_place
